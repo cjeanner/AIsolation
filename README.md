@@ -63,3 +63,55 @@ podman run -it --rm \
 To layer custom CA certificates, private model endpoints, or MCP servers
 without modifying the base image, build a local overlay image using `FROM
 localhost/agent-sandbox:public`.
+
+## SSH Agent Forwarding & Advanced Usage
+
+Instead of mounting private SSH keys into the container, forward your host's
+`ssh-agent` socket alongside read-only SSH metadata. This allows `git` and
+`ssh` inside the sandbox to authenticate without exposing key material to the
+agent.
+
+### Wrapper Script (`aisolation`)
+
+Save a helper script (e.g., `~/.local/bin/aisolation`) to wrap `podman run`
+with SSH agent forwarding, read-only Git identity, and scoped CLI tokens:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Ensure at least one key is loaded in the host SSH agent
+ssh-add -L >/dev/null 2>&1 || ssh-add
+
+exec podman run --rm -it \
+  --userns=keep-id \
+  --security-opt label=disable \
+  -h aisolation \
+  -v "${HOME}/src:${HOME}/src" \
+  -v "${SSH_AUTH_SOCK}:/run/ssh-auth-sock" \
+  -e SSH_AUTH_SOCK=/run/ssh-auth-sock \
+  -v "${HOME}/.ssh/config:${HOME}/.ssh/config:ro" \
+  -v "${HOME}/.ssh/known_hosts:${HOME}/.ssh/known_hosts:ro" \
+  -v "${HOME}/.gitconfig:${HOME}/.gitconfig:ro" \
+  -v "${HOME}/.config/git:${HOME}/.config/git:ro" \
+  -v "${HOME}/.gitignore:${HOME}/.gitignore:ro" \
+  -e GH_TOKEN="$(cat "${HOME}/.config/git/gh_token_agent" 2>/dev/null || true)" \
+  -e OPENAI_API_KEY \
+  -e ANTHROPIC_API_KEY \
+  localhost/agent-sandbox:public "$@"
+```
+
+### Why These Flags Matter
+
+* **No Private Keys in the Sandbox:** Only `$SSH_AUTH_SOCK`, `config:ro`, and
+  `known_hosts:ro` are mounted—private keys remain strictly on the host.
+* **Read-Only Git Identity:** Mounting `~/.gitconfig` and `~/.config/git` as
+  `:ro` preserves commit authorship and global ignore patterns without letting
+  the container alter host configuration.
+* **Least-Privilege GitHub CLI:** Passing a dedicated fine-grained PAT via
+  `GH_TOKEN` avoids mounting your full `~/.config/gh` session directory.
+* **Consistent Paths:** Mounting `${HOME}/src` to the same path inside the
+  container prevents broken symlinks and keeps workspace trust paths aligned.
+* **SELinux Compatibility:** `--security-opt label=disable` (or `:z` volume
+  suffixes on regular files) allows rootless Podman on SELinux-enforcing hosts
+  (such as Fedora) to access the forwarded host `ssh-agent` socket.
