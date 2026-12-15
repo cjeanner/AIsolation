@@ -1,0 +1,21 @@
+# Version control & CI
+.git
+.gitignore
+.github
+
+# Documentation & repo metadata
+*.md
+LICENSE
+
+# Build files & private overlays (podman build -f still reads them directly)
+Containerfile*
+Makefile*
+*.redhat
+.containerignore
+.dockerignore
+
+# Host wrapper scripts & local secrets
+aisolation
+caveman
+*.sh
+.env*
